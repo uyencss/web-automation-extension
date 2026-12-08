@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import {
   normalizeServiceName,
+  normalizeIgnoredPlatforms,
   inspectOnDiskServiceAuth,
   assertOnDiskServiceAuth,
   verifyLiveCdpServiceCookies,
@@ -261,6 +262,74 @@ test('evaluateCloudBackupRegression blocks wiped, broken, signedOut, lost-platfo
       currentReport: { platforms: ['google'], brokenPlatforms: ['facebook'], googleSignedOut: false },
       currentCookieCount: 5,
       ignoredPlatforms: ['facebook'],
+    }).code,
+    'ERR_BACKUP_COOKIE_REGRESSION_BLOCKED'
+  );
+
+  // Prototype keys, null-prototype objects, numbers, and 'google' aliases are safely filtered out
+  assert.equal(normalizeServiceName('__proto__'), '');
+  assert.equal(normalizeServiceName('constructor'), '');
+  assert.equal(normalizeServiceName('prototype'), '');
+  assert.equal(normalizeServiceName(Object.create(null)), '');
+  assert.equal(normalizeServiceName(123), '');
+  assert.equal(normalizeServiceName('google_sso'), 'google');
+  assert.deepEqual(
+    normalizeIgnoredPlatforms(['__proto__', 'constructor', 'prototype', null, 123, {}, Object.create(null), 'google', 'gmail', 'workspace', 'FB', 'twitter'], 'tt, shopee'),
+    ['facebook', 'shopee', 'tiktok', 'x']
+  );
+
+  // CSV string ignoredPlatforms works and strips broken_platforms:facebook too
+  const csvIgnored = evaluateCloudBackupRegression({
+    prevItem: { cookieCount: 180, platforms: ['google', 'facebook', 'tiktok'] },
+    currentReport: { platforms: ['google'], brokenPlatforms: ['facebook'], googleSignedOut: false },
+    currentCookieCount: 150,
+    ignoredPlatforms: 'fb, tt',
+  });
+  assert.equal(csvIgnored.ok, true);
+  assert.ok(!csvIgnored.reasons.includes('broken_platforms:facebook'));
+
+  // 'google' cannot be ignored via ignoredPlatforms (still blocks signed_out, broken google, lost google)
+  assert.equal(
+    evaluateCloudBackupRegression({
+      signedOut: true,
+      ignoredPlatforms: ['google', 'gmail'],
+    }).code,
+    'ERR_BACKUP_COOKIE_REGRESSION_BLOCKED'
+  );
+  const googleBrokenStillBlocked = evaluateCloudBackupRegression({
+    prevItem: { cookieCount: 180, platforms: ['google'] },
+    currentReport: { platforms: [], brokenPlatforms: ['google'], googleSignedOut: false },
+    currentCookieCount: 160,
+    ignoredPlatforms: ['google'],
+  });
+  assert.equal(googleBrokenStillBlocked.code, 'ERR_BACKUP_COOKIE_REGRESSION_BLOCKED');
+  assert.ok(googleBrokenStillBlocked.reasons.includes('broken_platforms:google'));
+  assert.ok(googleBrokenStillBlocked.reasons.includes('lost_platform:google'));
+
+  // all_platforms_lost blocks wiping every authenticated platform when all prevPlatforms were ignored
+  const allLost = evaluateCloudBackupRegression({
+    prevItem: { cookieCount: 120, platforms: ['facebook'] },
+    currentReport: { platforms: [], brokenPlatforms: ['facebook'], googleSignedOut: false },
+    currentCookieCount: 40,
+    ignoredPlatforms: ['facebook'],
+  });
+  assert.equal(allLost.code, 'ERR_BACKUP_COOKIE_REGRESSION_BLOCKED');
+  assert.ok(allLost.reasons.includes('all_platforms_lost'));
+
+  // Alias parity between prevItem.platforms and currentReport.platforms + NaN currentCookieCount fail-closed
+  assert.equal(
+    evaluateCloudBackupRegression({
+      prevItem: { cookieCount: 100, platforms: ['twitter'] },
+      currentReport: { platforms: ['x'], brokenPlatforms: [], googleSignedOut: false },
+      currentCookieCount: 95,
+    }).ok,
+    true
+  );
+  assert.equal(
+    evaluateCloudBackupRegression({
+      prevItem: { cookieCount: 50, platforms: ['google'] },
+      currentReport: { platforms: ['google'], brokenPlatforms: [], googleSignedOut: false },
+      currentCookieCount: 'not-a-number',
     }).code,
     'ERR_BACKUP_COOKIE_REGRESSION_BLOCKED'
   );
