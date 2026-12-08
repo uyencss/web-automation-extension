@@ -226,6 +226,44 @@ test('evaluateCloudBackupRegression blocks wiped, broken, signedOut, lost-platfo
     }).ok,
     true
   );
+
+  // ignoredPlatforms: ['facebook'] / ['fb'] bypasses broken & lost facebook, but still guards google/tiktok/cliff
+  assert.equal(
+    evaluateCloudBackupRegression({
+      prevItem: { cookieCount: 180, platforms: ['google', 'facebook'] },
+      currentReport: { platforms: ['google'], brokenPlatforms: ['facebook'], googleSignedOut: false },
+      currentCookieCount: 160,
+      ignoredPlatforms: ['facebook'],
+    }).ok,
+    true
+  );
+  assert.equal(
+    evaluateCloudBackupRegression({
+      prevItem: { cookieCount: 180, platforms: ['google', 'facebook'] },
+      currentReport: { platforms: ['google'], brokenPlatforms: ['facebook'], googleSignedOut: false },
+      currentCookieCount: 160,
+      ignoredPlatforms: ['fb'],
+    }).ok,
+    true
+  );
+  const stillBlocksGoogle = evaluateCloudBackupRegression({
+    prevItem: { cookieCount: 180, platforms: ['google', 'facebook'] },
+    currentReport: { platforms: [], brokenPlatforms: ['facebook', 'google'], googleSignedOut: false },
+    currentCookieCount: 160,
+    ignoredPlatforms: ['facebook'],
+  });
+  assert.equal(stillBlocksGoogle.code, 'ERR_BACKUP_COOKIE_REGRESSION_BLOCKED');
+  assert.ok(stillBlocksGoogle.reasons.includes('lost_platform:google'));
+  assert.ok(!stillBlocksGoogle.reasons.includes('lost_platform:facebook'));
+  assert.equal(
+    evaluateCloudBackupRegression({
+      prevItem: { cookieCount: 200, platforms: ['google', 'facebook'] },
+      currentReport: { platforms: ['google'], brokenPlatforms: ['facebook'], googleSignedOut: false },
+      currentCookieCount: 5,
+      ignoredPlatforms: ['facebook'],
+    }).code,
+    'ERR_BACKUP_COOKIE_REGRESSION_BLOCKED'
+  );
 });
 
 test('inspectOnDiskServiceAuth reads uncheckpointed -wal cookies under exclusive lock and handles 64-bit protobuf varints', (t) => {
